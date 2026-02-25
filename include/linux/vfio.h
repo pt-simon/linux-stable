@@ -326,6 +326,7 @@ struct iommu_group *vfio_file_iommu_group(struct file *file);
 #if IS_ENABLED(CONFIG_VFIO_GROUP)
 bool vfio_file_is_group(struct file *file);
 bool vfio_file_has_dev(struct file *file, struct vfio_device *device);
+struct iommu_group *vfio_file_get_iommu_group(struct file *file);
 #else
 static inline bool vfio_file_is_group(struct file *file)
 {
@@ -335,6 +336,11 @@ static inline bool vfio_file_is_group(struct file *file)
 static inline bool vfio_file_has_dev(struct file *file, struct vfio_device *device)
 {
 	return false;
+}
+
+static inline struct iommu_group *vfio_file_get_iommu_group(struct file *file)
+{
+	return NULL;
 }
 #endif
 bool vfio_file_is_valid(struct file *file);
