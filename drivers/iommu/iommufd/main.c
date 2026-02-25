@@ -414,6 +414,8 @@ static int iommufd_option(struct iommufd_ucmd *ucmd)
 
 union ucmd_buffer {
 	struct iommu_destroy destroy;
+	struct iommu_device_bind device_bind;
+	struct iommu_device_attach_hwpt device_attach_hwpt;
 	struct iommu_fault_alloc fault;
 	struct iommu_hw_info info;
 	struct iommu_hw_queue_alloc hw_queue;
@@ -455,6 +457,10 @@ struct iommufd_ioctl_op {
 	}
 static const struct iommufd_ioctl_op iommufd_ioctl_ops[] = {
 	IOCTL_OP(IOMMU_DESTROY, iommufd_destroy, struct iommu_destroy, id),
+	IOCTL_OP(IOMMU_DEVICE_BIND, iommufd_device_bind_ioctl,
+		 struct iommu_device_bind, out_dev_id),
+	IOCTL_OP(IOMMU_DEVICE_ATTACH_HWPT, iommufd_device_attach_hwpt_ioctl,
+		 struct iommu_device_attach_hwpt, pt_id),
 	IOCTL_OP(IOMMU_FAULT_QUEUE_ALLOC, iommufd_fault_alloc,
 		 struct iommu_fault_alloc, out_fault_fd),
 	IOCTL_OP(IOMMU_GET_HW_INFO, iommufd_get_hw_info, struct iommu_hw_info,

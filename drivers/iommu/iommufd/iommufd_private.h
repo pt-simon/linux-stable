@@ -504,6 +504,8 @@ iommufd_get_device(struct iommufd_ucmd *ucmd, u32 id)
 void iommufd_device_pre_destroy(struct iommufd_object *obj);
 void iommufd_device_destroy(struct iommufd_object *obj);
 int iommufd_get_hw_info(struct iommufd_ucmd *ucmd);
+int iommufd_device_bind_ioctl(struct iommufd_ucmd *ucmd);
+int iommufd_device_attach_hwpt_ioctl(struct iommufd_ucmd *ucmd);
 
 struct device *iommufd_global_device(void);
 

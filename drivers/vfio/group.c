@@ -826,6 +826,36 @@ struct iommu_group *vfio_file_iommu_group(struct file *file)
 EXPORT_SYMBOL_GPL(vfio_file_iommu_group);
 
 /**
+ * vfio_file_get_iommu_group - Return the iommu_group for a VFIO group file
+ * @file: VFIO group file
+ *
+ * Returns a reference to the struct iommu_group for the given VFIO group file,
+ * or NULL if @file is not a VFIO group file or the group has no iommu_group.
+ * The caller must call iommu_group_put() on the returned group when done.
+ *
+ * This function is intended for use by the iommufd subsystem to bind platform
+ * devices directly to an iommufd context without going through the VFIO device
+ * layer.
+ */
+struct iommu_group *vfio_file_get_iommu_group(struct file *file)
+{
+	struct vfio_group *group = vfio_group_from_file(file);
+	struct iommu_group *iommu_group = NULL;
+
+	if (!group)
+		return NULL;
+
+	mutex_lock(&group->group_lock);
+	if (group->iommu_group) {
+		iommu_group = group->iommu_group;
+		iommu_group_ref_get(iommu_group);
+	}
+	mutex_unlock(&group->group_lock);
+	return iommu_group;
+}
+EXPORT_SYMBOL_GPL(vfio_file_get_iommu_group);
+
+/**
  * vfio_file_is_group - True if the file is a vfio group file
  * @file: VFIO group file
  */

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2021-2022, NVIDIA CORPORATION & AFFILIATES
  */
+#include <linux/file.h>
 #include <linux/iommu.h>
 #include <linux/iommufd.h>
 #include <linux/pci-ats.h>
 #include <linux/slab.h>
+#include <linux/vfio.h>
 #include <uapi/linux/iommufd.h>
 
 #include "../iommu-priv.h"
@@ -1660,4 +1662,132 @@ out_free:
 out_put:
 	iommufd_put_object(ucmd->ictx, &idev->obj);
 	return rc;
+}
+
+/* Helper to count devices in a group and retrieve the single device. */
+struct iommufd_bind_dev_data {
+	struct device *dev;
+	unsigned int count;
+};
+
+static int iommufd_count_group_devices(struct device *dev, void *data)
+{
+	struct iommufd_bind_dev_data *d = data;
+
+	d->count++;
+	if (d->count == 1)
+		d->dev = get_device(dev);
+	return 0;
+}
+
+/**
+ * iommufd_device_bind_ioctl - ioctl(IOMMU_DEVICE_BIND)
+ * @ucmd: The iommufd ioctl command state
+ *
+ * Bind a physical device to the iommufd context via a VFIO group file
+ * descriptor. The group must contain exactly one device. Requires
+ * CAP_SYS_ADMIN.
+ *
+ * On success, returns the new device ID in cmd->out_dev_id. The device must
+ * later be released with IOMMU_DESTROY.
+ */
+int iommufd_device_bind_ioctl(struct iommufd_ucmd *ucmd)
+{
+	struct iommu_device_bind *cmd = ucmd->cmd;
+	struct iommufd_bind_dev_data data = {};
+	struct iommufd_device *idev;
+	struct iommu_group *group;
+	struct file *file;
+	int ret;
+
+	if (cmd->flags || cmd->reserved)
+		return -EOPNOTSUPP;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	file = fget(cmd->group_fd);
+	if (!file)
+		return -EBADF;
+
+	group = vfio_file_get_iommu_group(file);
+	fput(file);
+	if (!group)
+		return -EINVAL;
+
+	ret = iommu_group_for_each_dev(group, &data,
+				       iommufd_count_group_devices);
+	iommu_group_put(group);
+	if (ret)
+		goto out_put_dev;
+
+	if (data.count != 1) {
+		ret = -EOPNOTSUPP;
+		goto out_put_dev;
+	}
+
+	idev = iommufd_device_bind(ucmd->ictx, data.dev, &cmd->out_dev_id);
+	if (IS_ERR(idev)) {
+		ret = PTR_ERR(idev);
+		goto out_put_dev;
+	}
+
+	ret = iommufd_ucmd_respond(ucmd, sizeof(*cmd));
+	if (ret)
+		iommufd_device_unbind(idev);
+
+out_put_dev:
+	if (data.dev)
+		put_device(data.dev);
+	return ret;
+}
+
+/**
+ * iommufd_device_attach_hwpt_ioctl - ioctl(IOMMU_DEVICE_ATTACH_HWPT)
+ * @ucmd: The iommufd ioctl command state
+ *
+ * Attach or replace a hardware page table on a bound device for
+ * IOMMU_NO_PASID. If the device is not yet attached, performs a fresh attach.
+ * If already attached, atomically replaces the page table.
+ *
+ * @cmd->pt_id must refer to an IOMMUFD_OBJ_IOAS or IOMMUFD_OBJ_HWPT_PAGING/
+ * NESTED object in the same iommufd context. On return, @cmd->pt_id is updated
+ * to the ID of the HWPT the device was actually attached to.
+ */
+int iommufd_device_attach_hwpt_ioctl(struct iommufd_ucmd *ucmd)
+{
+	struct iommu_device_attach_hwpt *cmd = ucmd->cmd;
+	struct iommufd_group *igroup;
+	struct iommufd_device *idev;
+	struct iommufd_attach *attach;
+	bool is_attached;
+	int ret;
+
+	if (cmd->flags)
+		return -EOPNOTSUPP;
+
+	idev = iommufd_get_device(ucmd, cmd->dev_id);
+	if (IS_ERR(idev))
+		return PTR_ERR(idev);
+
+	/*
+	 * Check whether this device already has a page table attached for
+	 * IOMMU_NO_PASID. Use the group lock for a consistent view.
+	 */
+	igroup = idev->igroup;
+	mutex_lock(&igroup->lock);
+	attach = xa_load(&igroup->pasid_attach, IOMMU_NO_PASID);
+	is_attached = attach && !!xa_load(&attach->device_array, idev->obj.id);
+	mutex_unlock(&igroup->lock);
+
+	if (is_attached)
+		ret = iommufd_device_replace(idev, IOMMU_NO_PASID, &cmd->pt_id);
+	else
+		ret = iommufd_device_attach(idev, IOMMU_NO_PASID, &cmd->pt_id);
+
+	iommufd_put_object(ucmd->ictx, &idev->obj);
+	if (ret)
+		return ret;
+
+	return iommufd_ucmd_respond(ucmd, sizeof(*cmd));
 }

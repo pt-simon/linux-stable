@@ -57,6 +57,8 @@ enum {
 	IOMMUFD_CMD_IOAS_CHANGE_PROCESS = 0x92,
 	IOMMUFD_CMD_VEVENTQ_ALLOC = 0x93,
 	IOMMUFD_CMD_HW_QUEUE_ALLOC = 0x94,
+	IOMMUFD_CMD_DEVICE_BIND = 0x95,
+	IOMMUFD_CMD_DEVICE_ATTACH_HWPT = 0x96,
 };
 
 /**
@@ -1338,4 +1340,63 @@ struct iommu_hw_queue_alloc {
 	__aligned_u64 length;
 };
 #define IOMMU_HW_QUEUE_ALLOC _IO(IOMMUFD_TYPE, IOMMUFD_CMD_HW_QUEUE_ALLOC)
+
+/**
+ * struct iommu_device_bind - ioctl(IOMMU_DEVICE_BIND)
+ * @size: sizeof(struct iommu_device_bind)
+ * @flags: Must be 0
+ * @group_fd: File descriptor for the IOMMU group. Must be a VFIO group
+ *            file descriptor (/dev/vfio/GROUP_NUM). The group must contain
+ *            exactly one device.
+ * @reserved: Must be 0
+ * @out_dev_id: Output iommufd device ID for the bound device. Pass to
+ *              IOMMU_DEVICE_ATTACH_HWPT and IOMMU_DESTROY.
+ *
+ * Bind a physical device to the iommufd context without going through the VFIO
+ * device layer. This allows platform devices (e.g., ARM-based SoC peripherals)
+ * to be managed directly by iommufd.
+ *
+ * The caller must have CAP_SYS_ADMIN capability and read access to the group
+ * file descriptor. The IOMMU group identified by @group_fd must contain exactly
+ * one device; use IOMMU_DESTROY on @out_dev_id to release.
+ *
+ * Return: 0 on success, -errno on failure.
+ */
+struct iommu_device_bind {
+	__u32 size;
+	__u32 flags;
+	__s32 group_fd;
+	__u32 reserved;
+	__u32 out_dev_id;
+};
+#define IOMMU_DEVICE_BIND _IO(IOMMUFD_TYPE, IOMMUFD_CMD_DEVICE_BIND)
+
+/**
+ * struct iommu_device_attach_hwpt - ioctl(IOMMU_DEVICE_ATTACH_HWPT)
+ * @size: sizeof(struct iommu_device_attach_hwpt)
+ * @flags: Must be 0
+ * @dev_id: iommufd device ID obtained from IOMMU_DEVICE_BIND
+ * @pt_id: Input the target IOAS or HWPT ID. Output the HWPT ID that the
+ *         device is attached to (may differ from input if an IOAS was given).
+ *
+ * Attach a hardware page table to a device that was bound via
+ * IOMMU_DEVICE_BIND. This is equivalent to VFIO_DEVICE_ATTACH_IOMMUFD_PT but
+ * operates directly on iommufd objects without the VFIO device layer.
+ *
+ * If the device is not yet attached, performs a fresh attach. If already
+ * attached, replaces the existing page table (atomic replace where supported
+ * by the IOMMU hardware driver).
+ *
+ * @pt_id must identify an IOMMUFD_OBJ_IOAS or IOMMUFD_OBJ_HWPT_PAGING/NESTED
+ * object within the same iommufd context.
+ *
+ * Return: 0 on success, -errno on failure.
+ */
+struct iommu_device_attach_hwpt {
+	__u32 size;
+	__u32 flags;
+	__u32 dev_id;
+	__u32 pt_id;
+};
+#define IOMMU_DEVICE_ATTACH_HWPT _IO(IOMMUFD_TYPE, IOMMUFD_CMD_DEVICE_ATTACH_HWPT)
 #endif

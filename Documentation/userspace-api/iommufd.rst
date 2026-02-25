@@ -369,6 +369,74 @@ Currently both approaches are still work-in-progress.
 There are still a few gaps to be resolved to catch up with VFIO type1, as
 documented in iommufd_vfio_check_extension().
 
+Non-VFIO Device Binding
+------------------------
+
+For platform devices (e.g., ARM SoC peripherals) that do not use a VFIO device
+driver but still require iommufd-managed DMA translation, two new ioctls are
+provided:
+
+``IOMMU_DEVICE_BIND``
+  Bind a physical device to an iommufd context using a VFIO group file
+  descriptor (``/dev/vfio/GROUP_NUM``). This returns an iommufd device ID that
+  can be used with other iommufd ioctls. The caller must hold ``CAP_SYS_ADMIN``
+  and the group must contain exactly one device.
+
+``IOMMU_DEVICE_ATTACH_HWPT``
+  Attach (or replace) a hardware page table on a previously bound device. The
+  ``pt_id`` field accepts an IOAS or HWPT object ID. On success ``pt_id`` is
+  updated to the ID of the HWPT actually attached.
+
+Example userspace usage::
+
+  /* Step 1: Open the iommufd context */
+  iommufd = open("/dev/iommu", O_RDWR);
+
+  /* Step 2: Allocate an IOAS */
+  struct iommu_ioas_alloc alloc = { .size = sizeof(alloc), .flags = 0 };
+  ioctl(iommufd, IOMMU_IOAS_ALLOC, &alloc);
+
+  /* Step 3: Map memory into the IOAS */
+  struct iommu_ioas_map map = {
+      .size = sizeof(map),
+      .flags = IOMMU_IOAS_MAP_READABLE | IOMMU_IOAS_MAP_WRITEABLE |
+               IOMMU_IOAS_MAP_FIXED_IOVA,
+      .ioas_id = alloc.out_ioas_id,
+      .user_va = (uintptr_t)buf,
+      .length  = buf_size,
+      .iova    = 0x10000,
+  };
+  ioctl(iommufd, IOMMU_IOAS_MAP, &map);
+
+  /* Step 4: Bind the platform device via VFIO group fd */
+  int group_fd = open("/dev/vfio/1", O_RDWR);  /* group 1 */
+  struct iommu_device_bind bind = {
+      .size     = sizeof(bind),
+      .flags    = 0,
+      .group_fd = group_fd,
+      .reserved = 0,
+  };
+  ioctl(iommufd, IOMMU_DEVICE_BIND, &bind);
+  /* bind.out_dev_id is now valid */
+
+  /* Step 5: Attach the IOAS to the device */
+  struct iommu_device_attach_hwpt attach = {
+      .size   = sizeof(attach),
+      .flags  = 0,
+      .dev_id = bind.out_dev_id,
+      .pt_id  = alloc.out_ioas_id,
+  };
+  ioctl(iommufd, IOMMU_DEVICE_ATTACH_HWPT, &attach);
+
+  /* Device can now perform DMA within the mapped IOVA range */
+
+  /* Cleanup: destroy the device binding */
+  struct iommu_destroy destroy = { .size = sizeof(destroy),
+                                   .id   = bind.out_dev_id };
+  ioctl(iommufd, IOMMU_DESTROY, &destroy);
+  close(group_fd);
+  close(iommufd);
+
 Future TODOs
 ============
 
